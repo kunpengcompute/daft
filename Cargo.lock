@@ -7738,8 +7738,7 @@ dependencies = [
 [[package]]
 name = "snap"
 version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b6b67fb9a61334225b5b790716f609cd58395f895b3fe8b328786812a40bc3b"
+source = "git+https://gitcode.com/boostkit/rust-snappy?branch=ai_data#742c9cdad8b70c7e982035bc2c6471f90f86fc0d"
 
 [[package]]
 name = "socket2"
