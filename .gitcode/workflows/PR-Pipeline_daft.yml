@@ -1,0 +1,173 @@
+name: PR-Pipeline_daft
+
+on: # Workflow triggers
+  workflow_dispatch:            # manual run from the UI
+  pull_request_target:          # MR events
+    types: ["open", "reopen", "update"]
+    branches: ["*"]
+  pull_request_comment:          # standard PR comment triggers
+    types: [created]
+    branches: ['*']
+    comments: ['^(?:\/)?compile.*', '/retest']
+
+concurrency: # Concurrency control (GitCode native syntax)
+  enable: true
+  max: 3
+  exceed-action: QUEUE
+  preemption:
+    enable: true
+    events: [mr_id]
+
+permissions:
+  repository: read
+  pr: read
+
+env:
+  pr_id: ${{ atomgit.event.pull_request.number }}
+  target_branch: ${{ atomgit.event.pull_request.base.ref }}
+  docker_img_openeuler2403: swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler22.03_lts_sp4:arm_daft_v1.0
+
+stages:
+  stage0:
+    name: init stage
+    select: selected_by_default
+    jobs:
+      associate_pr_comment:
+        name: associate_pr_comment
+        runs-on: ["ubuntu-latest", "x64", "slim"]
+        steps:
+          - name: associate_pr_comment
+            uses: associate-pr-comment
+      init_pipeline_status: # add the running label
+        name: init_pipeline_status
+        runs-on: ["ubuntu-latest", "x64", "slim"]
+        steps:
+          - name: add running label
+            uses: openlibing/pr-label-action@v1.0.0
+            with:
+              add_labels: ci-pipeline-running
+              remove_labels: ci-pipeline-passed,ci-pipeline-failed
+              token: ${{secrets.PR_LABEL_TOKEN}}
+              fail_on_error: false
+
+  stage1:
+    name: check stage
+    select: selected_by_default
+    jobs:
+      Detect_file_changes:
+        name: Detect_file_changes
+        runs-on: ["ubuntu-latest", "x64", "slim"]
+        outputs:
+          need_build: ${{ steps.set-skip.outputs.need_build }}
+        steps:
+        - name: checkout
+          uses: checkout
+          with:
+            allow-unsafe-pr-checkout: true
+            ref: refs/merge-requests/${{ env.pr_id }}/merge
+            fetch-depth: 0
+        - name: Only_doc_commit
+          id: filter
+          uses: paths-changes-filter
+          with:
+            event-name: 'pull_request'
+            base: ${{ atomgit.event.pull_request.base.ref }}
+            repo: ${{ atomgit.repository }}
+            number: ${{ env.pr_id }}
+            list-files: json
+            predicate-quantifier: every
+            filters: |
+              changed:
+                - '**'
+              non-doc:
+                - '!docs/**'
+                - '!**/*.md'
+                - '!**/*.rst'
+                - '!**/*.log'
+                - '!**/*.png'
+                - '!**/*.jpg'
+                - '!**/*.doc'
+                - '!**/*.eddx'
+                - '!**/*.svg'
+        - name: set build skip flag
+          id: set-skip
+          run: |
+            echo "changed: ${{ steps.filter.outputs.changed_files }}"
+            echo "non-doc: ${{ steps.filter.outputs.non-doc }}"
+            if [ "${{ steps.filter.outputs.non-doc }}" = "true" ]; then
+              echo "need_build=yes" >> "$ATOMGIT_OUTPUT"
+            else
+              echo "need_build=no" >> "$ATOMGIT_OUTPUT"
+            fi
+
+      sca-pr:
+        name: sca-pr
+        runs-on: ["ubuntu-latest", "x64", "slim"]
+        permissions:
+          id-token: write
+          repository: read
+        steps:
+        - name: sca pr scan
+          uses: openlibing/sca-action/sca-pr-action@v1.0.0
+          with:
+            project-name: "boostkit"
+
+      antipoison-scan:
+        name: antipoison-scan
+        runs-on: ["ubuntu-latest", "x64", "slim"]
+        permissions:
+          id-token: write
+          repository: read
+        steps:
+        - name: malicious code scan
+          uses: openlibing/malicious-code-scan-action/malicious-code-pr-scan-action@v1.0.0
+          with:
+            project-name: "boostkit"
+
+      pre-commit:
+        runs-on: [self-hosted, os=euler, arch=arm64, type=pr, flavor=medium]
+        container:
+          image: swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_24.03_lts_sp3:pre-commit_arm_01
+        steps:
+        - name: Checkout
+          uses: checkout
+          with:
+            allow-unsafe-pr-checkout: true
+            ref: refs/merge-requests/${{ env.pr_id }}/merge
+        - name: Configure GitHub proxy
+          run: git config --global url."http://git-cdn-service.git-cdn.svc.cluster.local:8000/".insteadOf "https://github.com/"
+        - name: Run pre-commit
+          uses: openlibing/pre-commit-action@v1.0.0
+
+      build:
+        name: build
+        if: ${{ jobs.Detect_file_changes.outputs.need_build == 'yes' }}
+        needs: [Detect_file_changes]        # gate outputs must stay referenced
+        uses: .gitcode/workflows/build_job.yml
+        with:
+          docker_img: "${{ env.docker_img_openeuler2403 }}"
+          pr_id: "${{ env.pr_id }}"
+          target_branch: "${{ env.target_branch }}"
+
+      ut:
+        name: ut
+        if: ${{ jobs.Detect_file_changes.outputs.need_build == 'yes' }}
+        needs: [Detect_file_changes]        # gate outputs must stay referenced
+        uses: .gitcode/workflows/ut_job.yml
+        with:
+          docker_img: "${{ env.docker_img_openeuler2403 }}"
+          pr_id: "${{ env.pr_id }}"
+          target_branch: "${{ env.target_branch }}"
+
+post:
+  jobs:
+    update_pipeline_status:
+      name: update_pipeline_status
+      runs-on: ["ubuntu-latest", "x64", "slim"]
+      steps:
+        - name: Set result label
+          uses: openlibing/pr-label-action@v1
+          with:
+            add_labels: ${{ pipeline.upstream_status == 'COMPLETED' && 'ci-pipeline-passed' || 'ci-pipeline-failed' }}
+            remove_labels: ci-pipeline-running,${{ pipeline.upstream_status == 'COMPLETED' && 'ci-pipeline-failed' || 'ci-pipeline-passed' }}
+            token: ${{secrets.PR_LABEL_TOKEN}}

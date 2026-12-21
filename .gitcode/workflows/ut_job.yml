@@ -1,0 +1,38 @@
+name: UT Job
+
+on:
+  workflow_call:
+    inputs:
+      docker_img:
+        required: true
+        type: string
+      pr_id:
+        required: true
+        type: string
+      target_branch:            # PR target branch
+        required: true
+        type: string
+
+jobs:
+  JOB_UT:
+    name: UT
+    select: selected_by_default
+    runs-on: [self-hosted, os=euler, arch=arm64, type=pr, flavor=large]
+    container:
+      image: ${{ inputs.docker_img }}
+    steps:
+    - name: checkout
+      identifier: checkout
+      uses: checkout
+      with:
+        allow-unsafe-pr-checkout: true
+        ref: refs/merge-requests/${{ inputs.pr_id }}/merge
+    - name: Configure GitHub proxy
+      run: git config --global url."http://git-cdn-service.git-cdn.svc.cluster.local:8000/".insteadOf "https://github.com/"
+    - name: build_ut
+      run: |-
+        if [ -f .gitcode/scripts/ci_ut.sh ]; then
+          bash .gitcode/scripts/ci_ut.sh
+        else
+          echo "ERROR: .gitcode/scripts/ci_ut.sh not found in the pre-merged tree or the base branch"; exit 1
+        fi
