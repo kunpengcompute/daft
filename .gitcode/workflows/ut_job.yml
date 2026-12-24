@@ -17,7 +17,7 @@ jobs:
   JOB_UT:
     name: UT
     select: selected_by_default
-    runs-on: [self-hosted, os=euler, arch=arm64, type=pr, flavor=large]
+    runs-on: [self-hosted, os=euler, arch=arm64, type=pr, flavor=xlarge]
     container:
       image: ${{ inputs.docker_img }}
     steps:

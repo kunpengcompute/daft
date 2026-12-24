@@ -36,19 +36,19 @@ stages:
         name: associate_pr_comment
         runs-on: ["ubuntu-latest", "x64", "slim"]
         steps:
-          - name: associate_pr_comment
-            uses: associate-pr-comment
+        - name: associate_pr_comment
+          uses: associate-pr-comment
       init_pipeline_status: # add the running label
         name: init_pipeline_status
         runs-on: ["ubuntu-latest", "x64", "slim"]
         steps:
-          - name: add running label
-            uses: openlibing/pr-label-action@v1.0.0
-            with:
-              add_labels: ci-pipeline-running
-              remove_labels: ci-pipeline-passed,ci-pipeline-failed
-              token: ${{secrets.PR_LABEL_TOKEN}}
-              fail_on_error: false
+        - name: add running label
+          uses: openlibing/pr-label-action@v1.0.0
+          with:
+            add_labels: ci-pipeline-running
+            remove_labels: ci-pipeline-passed,ci-pipeline-failed
+            token: ${{secrets.PR_LABEL_TOKEN}}
+            fail_on_error: false
 
   stage1:
     name: check stage
@@ -158,6 +158,15 @@ stages:
           docker_img: "${{ env.docker_img_openeuler2403 }}"
           pr_id: "${{ env.pr_id }}"
           target_branch: "${{ env.target_branch }}"
+      dt:
+        name: dt
+        if: ${{ jobs.Detect_file_changes.outputs.need_build == 'yes' }}
+        needs: [Detect_file_changes]        # gate outputs must stay referenced
+        uses: .gitcode/workflows/dt_job.yml
+        with:
+          docker_img: "${{ env.docker_img_openeuler2403 }}"
+          pr_id: "${{ env.pr_id }}"
+          target_branch: "${{ env.target_branch }}"
 
 post:
   jobs:
@@ -165,9 +174,9 @@ post:
       name: update_pipeline_status
       runs-on: ["ubuntu-latest", "x64", "slim"]
       steps:
-        - name: Set result label
-          uses: openlibing/pr-label-action@v1
-          with:
-            add_labels: ${{ pipeline.upstream_status == 'COMPLETED' && 'ci-pipeline-passed' || 'ci-pipeline-failed' }}
-            remove_labels: ci-pipeline-running,${{ pipeline.upstream_status == 'COMPLETED' && 'ci-pipeline-failed' || 'ci-pipeline-passed' }}
-            token: ${{secrets.PR_LABEL_TOKEN}}
+      - name: Set result label
+        uses: openlibing/pr-label-action@v1
+        with:
+          add_labels: ${{ pipeline.upstream_status == 'COMPLETED' && 'ci-pipeline-passed' || 'ci-pipeline-failed' }}
+          remove_labels: ci-pipeline-running,${{ pipeline.upstream_status == 'COMPLETED' && 'ci-pipeline-failed' || 'ci-pipeline-passed' }}
+          token: ${{secrets.PR_LABEL_TOKEN}}
